@@ -1,2 +1,7 @@
 onlyBuiltDependencies:
   - esbuild
+
+# Parches de seguridad para dependencias transitivas de desarrollo (#41, pnpm audit).
+overrides:
+  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.0
+  'zod@<4.6.6': ^4.6.6

@@ -35,7 +35,11 @@ export const FamilyRequestService = {
         const { error } = await supabase
             .from('family_requests')
             .insert({
-                ...input,
+                // Lista blanca explícita: nunca propagar campos extra de la entrada.
+                child_id: input.child_id,
+                request_type: input.request_type,
+                date: input.date,
+                message: input.message,
                 contact_method: input.contact_method ?? null,
                 contact_detail: input.contact_detail ?? null,
                 payload: input.payload ?? {},

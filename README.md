@@ -42,3 +42,4 @@ Las migraciones SQL están en `supabase/migrations/`:
 - `20261006160000_add_absence_to_family_request_type.sql`: añade `'ausencia'` al enum `family_request_type`.
 - `20261006170000_family_meal_records_capability_gate.sql`: RLS de lectura para `meal_records` sujeta a capacidad efectiva.
 - `20261006180000_family_incidents_response_and_seen.sql`: política y trigger para `family_seen` / `family_response` en `incidents`.
+- `20261202120000_security_hardening.sql`: autorización fail-closed en `private.family_meal_records_enabled_for_child` y restricciones de `payload` y `date` en `family_requests`.

@@ -15,7 +15,8 @@ export const supabase = createClient<Database>(
     auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        // Solo hay login con contraseña: no aceptar sesiones/códigos inyectados por URL.
+        detectSessionInUrl: false,
         flowType: 'pkce',
     },
 });

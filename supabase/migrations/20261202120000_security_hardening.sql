@@ -79,6 +79,7 @@ ALTER TABLE public.family_requests
         OR jsonb_typeof(payload->'estimated_time') = 'null'
         OR (
           jsonb_typeof(payload->'estimated_time') = 'string'
+          AND char_length(payload->>'estimated_time') = 5
           AND payload->>'estimated_time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
         )
       )
@@ -106,7 +107,7 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION private.family_requests_guard_parent_date() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION private.family_requests_guard_parent_date() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS family_requests_guard_parent_date ON public.family_requests;
 CREATE TRIGGER family_requests_guard_parent_date

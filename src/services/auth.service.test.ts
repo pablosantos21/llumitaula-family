@@ -28,6 +28,7 @@ import {
     INVALID_CREDENTIALS_MESSAGE,
     PROFILE_LOAD_ERROR_MESSAGE,
     RESTRICTED_ACCESS_MESSAGE,
+    SESSION_INTERRUPTED_MESSAGE,
 } from './auth.service';
 
 function mockProfileQuery(result: { data: unknown; error: unknown }) {
@@ -50,6 +51,9 @@ describe('getLoginErrorMessage', () => {
         );
         expect(getLoginErrorMessage(new Error('Invalid login credentials'))).toBe(
             INVALID_CREDENTIALS_MESSAGE,
+        );
+        expect(getLoginErrorMessage(new Error(SESSION_INTERRUPTED_MESSAGE))).toBe(
+            SESSION_INTERRUPTED_MESSAGE,
         );
         expect(getLoginErrorMessage(null)).toBe(INVALID_CREDENTIALS_MESSAGE);
     });
@@ -384,8 +388,31 @@ describe('AuthService.onAuthStateChange', () => {
         handler('SIGNED_OUT', null);
         resolveProfile({ data: { role: 'parent', full_name: 'María López', active: true }, error: null });
 
-        await expect(loginPromise).rejects.toThrow(PROFILE_LOAD_ERROR_MESSAGE);
+        await expect(loginPromise).rejects.toThrow(SESSION_INTERRUPTED_MESSAGE);
         expect(callback).toHaveBeenCalledTimes(1);
         expect(callback).toHaveBeenCalledWith(null);
+    });
+
+    it('no cancela login() si INITIAL_SESSION nulo llega mientras signInWithPassword está en curso', async () => {
+        let resolveSignIn: (value: unknown) => void = () => {};
+        mockSignInWithPassword.mockImplementation(
+            () => new Promise((resolve) => { resolveSignIn = resolve; }),
+        );
+        mockProfileQuery({
+            data: { role: 'parent', full_name: 'María López', active: true },
+            error: null,
+        });
+        const { handler, callback } = subscribe();
+
+        const loginPromise = AuthService.login('familia@ejemplo.com', 'secret');
+        handler('INITIAL_SESSION', null);
+        await flush();
+
+        resolveSignIn({ data: { user: sessionUser }, error: null });
+        const loggedInUser = await loginPromise;
+
+        expect(loggedInUser).toEqual(expect.objectContaining({ id: 'user-1', role: 'parent' }));
+        expect(mockSignOut).not.toHaveBeenCalled();
+        expect(callback).toHaveBeenLastCalledWith(loggedInUser);
     });
 });

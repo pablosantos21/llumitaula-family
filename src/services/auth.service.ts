@@ -17,6 +17,8 @@ export const RESTRICTED_ACCESS_MESSAGE =
     'Acceso restringido: esta aplicación es solo para familias.';
 export const PROFILE_LOAD_ERROR_MESSAGE =
     'No se pudo verificar el perfil del usuario. Comprueba tu conexión e inténtalo de nuevo.';
+export const SESSION_INTERRUPTED_MESSAGE =
+    'La sesión se ha cerrado durante el inicio de sesión. Inténtalo de nuevo.';
 export const CONNECTION_ERROR_MESSAGE =
     'Error de conexión. Comprueba tu conexión e inténtalo de nuevo.';
 export const INVALID_CREDENTIALS_MESSAGE = 'Credenciales incorrectas';
@@ -35,8 +37,8 @@ export function getLoginErrorMessage(error: unknown): string {
                 ? error
                 : '';
 
-    if (message === RESTRICTED_ACCESS_MESSAGE) {
-        return RESTRICTED_ACCESS_MESSAGE;
+    if (message === RESTRICTED_ACCESS_MESSAGE || message === SESSION_INTERRUPTED_MESSAGE) {
+        return message;
     }
 
     if (
@@ -107,12 +109,16 @@ async function verifyParentSession(authUser: AuthUser): Promise<User | null> {
 }
 
 let authEpoch = 0;
+let loginSeq = 0;
+let signOutSeq = 0;
 let pendingPasswordSignIns = 0;
 const verifiedListeners = new Set<(user: User | null) => void>();
 
 export const AuthService = {
     login: async (email: string, password: string): Promise<User> => {
-        const loginEpoch = ++authEpoch;
+        ++authEpoch;
+        const currentLoginSeq = ++loginSeq;
+        const startSignOutSeq = signOutSeq;
         pendingPasswordSignIns++;
         const { data, error } = await supabase.auth
             .signInWithPassword({
@@ -132,9 +138,13 @@ export const AuthService = {
             throw new Error('Login failed: No user returned');
         }
 
-        if (loginEpoch !== authEpoch) {
-            await supabase.auth.signOut();
-            throw new Error(PROFILE_LOAD_ERROR_MESSAGE);
+        // Solo un logout/SIGNED_OUT concurrente o un login posterior invalidan este intento;
+        // eventos previos como INITIAL_SESSION nulo no deben cancelar el inicio de sesión.
+        if (currentLoginSeq !== loginSeq || signOutSeq !== startSignOutSeq) {
+            if (signOutSeq !== startSignOutSeq && currentLoginSeq === loginSeq) {
+                await supabase.auth.signOut();
+            }
+            throw new Error(SESSION_INTERRUPTED_MESSAGE);
         }
 
         const user = await verifyParentSession(data.user);
@@ -142,8 +152,8 @@ export const AuthService = {
             throw new Error(RESTRICTED_ACCESS_MESSAGE);
         }
 
-        if (loginEpoch !== authEpoch) {
-            throw new Error(PROFILE_LOAD_ERROR_MESSAGE);
+        if (currentLoginSeq !== loginSeq || signOutSeq !== startSignOutSeq) {
+            throw new Error(SESSION_INTERRUPTED_MESSAGE);
         }
 
         for (const notify of verifiedListeners) {
@@ -155,6 +165,7 @@ export const AuthService = {
 
     logout: async () => {
         ++authEpoch;
+        ++signOutSeq;
         const { error } = await supabase.auth.signOut();
         if (error) {
             throw new Error(error.message);
@@ -207,11 +218,17 @@ export const AuthService = {
                 return;
             }
 
+            if (event === 'SIGNED_OUT') {
+                ++signOutSeq;
+            }
+
             const current = ++authEpoch;
             const isCurrent = () => active && current === authEpoch;
 
             if (!session?.user) {
-                if (active) callback(null);
+                if (active && !(event === 'INITIAL_SESSION' && pendingPasswordSignIns > 0)) {
+                    callback(null);
+                }
                 return;
             }
 

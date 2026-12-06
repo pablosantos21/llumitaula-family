@@ -24,6 +24,7 @@ vi.mock('../lib/supabase', () => ({
 import {
     AuthService,
     CONNECTION_ERROR_MESSAGE,
+    EMAIL_NOT_CONFIRMED_MESSAGE,
     getLoginErrorMessage,
     INVALID_CREDENTIALS_MESSAGE,
     PROFILE_LOAD_ERROR_MESSAGE,
@@ -52,6 +53,9 @@ describe('getLoginErrorMessage', () => {
         expect(getLoginErrorMessage(new Error('Invalid login credentials'))).toBe(
             INVALID_CREDENTIALS_MESSAGE,
         );
+        expect(getLoginErrorMessage(new Error('Email not confirmed'))).toBe(
+            EMAIL_NOT_CONFIRMED_MESSAGE,
+        );
         expect(getLoginErrorMessage(new Error(SESSION_INTERRUPTED_MESSAGE))).toBe(
             SESSION_INTERRUPTED_MESSAGE,
         );
@@ -71,6 +75,7 @@ describe('AuthService.login', () => {
                 user: {
                     id: 'user-1',
                     email: 'familia@ejemplo.com',
+                    email_confirmed_at: '2026-12-06T10:00:00Z',
                     user_metadata: {},
                 },
             },
@@ -92,12 +97,33 @@ describe('AuthService.login', () => {
         expect(mockSignOut).not.toHaveBeenCalled();
     });
 
+    it('cierra sesión y bloquea el acceso si la cuenta parent no tiene correo verificado', async () => {
+        mockSignInWithPassword.mockResolvedValue({
+            data: {
+                user: {
+                    id: 'user-unverified',
+                    email: 'pendiente@ejemplo.com',
+                    email_confirmed_at: null,
+                    user_metadata: {},
+                },
+            },
+            error: null,
+        });
+
+        await expect(
+            AuthService.login('pendiente@ejemplo.com', 'secret'),
+        ).rejects.toThrow(EMAIL_NOT_CONFIRMED_MESSAGE);
+        expect(mockSignOut).toHaveBeenCalledTimes(1);
+        expect(mockFrom).not.toHaveBeenCalled();
+    });
+
     it('cierra sesión y lanza acceso restringido cuando el usuario no es parent', async () => {
         mockSignInWithPassword.mockResolvedValue({
             data: {
                 user: {
                     id: 'user-2',
                     email: 'monitor@ejemplo.com',
+                    email_confirmed_at: '2026-12-06T10:00:00Z',
                     user_metadata: {},
                 },
             },
@@ -120,6 +146,7 @@ describe('AuthService.login', () => {
                 user: {
                     id: 'user-3',
                     email: 'baja@ejemplo.com',
+                    email_confirmed_at: '2026-12-06T10:00:00Z',
                     user_metadata: {},
                 },
             },
@@ -142,6 +169,7 @@ describe('AuthService.login', () => {
                 user: {
                     id: 'user-1',
                     email: 'familia@ejemplo.com',
+                    email_confirmed_at: '2026-12-06T10:00:00Z',
                     user_metadata: {},
                 },
             },
@@ -172,7 +200,12 @@ describe('AuthService.login', () => {
 });
 
 describe('AuthService.getCurrentUser', () => {
-    const persistedUser = { id: 'user-1', email: 'familia@ejemplo.com', user_metadata: {} };
+    const persistedUser = {
+        id: 'user-1',
+        email: 'familia@ejemplo.com',
+        email_confirmed_at: '2026-12-06T10:00:00Z',
+        user_metadata: {},
+    };
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -193,6 +226,23 @@ describe('AuthService.getCurrentUser', () => {
             role: 'parent',
         });
         expect(mockSignOut).not.toHaveBeenCalled();
+    });
+
+    it('devuelve null y cierra sesión si la sesión persistida no tiene correo verificado', async () => {
+        mockGetUser.mockResolvedValue({
+            data: {
+                user: {
+                    id: 'user-unverified',
+                    email: 'pendiente@ejemplo.com',
+                    email_confirmed_at: null,
+                    user_metadata: {},
+                },
+            },
+            error: null,
+        });
+
+        await expect(AuthService.getCurrentUser()).resolves.toBeNull();
+        expect(mockSignOut).toHaveBeenCalledTimes(1);
     });
 
     it('cierra la sesión persistida cuando la cuenta ha sido desactivada', async () => {
@@ -255,7 +305,12 @@ describe('AuthService.getCurrentUser', () => {
 
 describe('AuthService.onAuthStateChange', () => {
     type Handler = (event: string, session: { user: unknown } | null) => void;
-    const sessionUser = { id: 'user-1', email: 'familia@ejemplo.com', user_metadata: {} };
+    const sessionUser = {
+        id: 'user-1',
+        email: 'familia@ejemplo.com',
+        email_confirmed_at: '2026-12-06T10:00:00Z',
+        user_metadata: {},
+    };
 
     function subscribe() {
         const callback = vi.fn();

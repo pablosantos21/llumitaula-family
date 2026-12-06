@@ -15,6 +15,8 @@ const VALID_ROLES: UserRole[] = ['admin', 'monitor', 'parent', 'worker', 'superv
 
 export const RESTRICTED_ACCESS_MESSAGE =
     'Acceso restringido: esta aplicación es solo para familias.';
+export const EMAIL_NOT_CONFIRMED_MESSAGE =
+    'Debes verificar tu correo electrónico antes de iniciar sesión. Revisa tu bandeja de entrada.';
 export const PROFILE_LOAD_ERROR_MESSAGE =
     'No se pudo verificar el perfil del usuario. Comprueba tu conexión e inténtalo de nuevo.';
 export const SESSION_INTERRUPTED_MESSAGE =
@@ -37,8 +39,16 @@ export function getLoginErrorMessage(error: unknown): string {
                 ? error
                 : '';
 
-    if (message === RESTRICTED_ACCESS_MESSAGE || message === SESSION_INTERRUPTED_MESSAGE) {
+    if (
+        message === RESTRICTED_ACCESS_MESSAGE ||
+        message === SESSION_INTERRUPTED_MESSAGE ||
+        message === EMAIL_NOT_CONFIRMED_MESSAGE
+    ) {
         return message;
+    }
+
+    if (/email not confirmed/i.test(message)) {
+        return EMAIL_NOT_CONFIRMED_MESSAGE;
     }
 
     if (
@@ -74,8 +84,10 @@ async function loadProfile(userId: string): Promise<Profile> {
     return { role, fullName: data?.full_name ?? null, active: data?.active === true };
 }
 
-/** Solo las cuentas parent activas en public.users pueden usar la app (mismo criterio que RLS). */
+/** Solo las cuentas parent activas y con correo verificado pueden usar la app (mismo criterio que RLS). */
 async function getParentUser(authUser: AuthUser): Promise<User | null> {
+    if (!authUser.email_confirmed_at) return null;
+
     const profile = await loadProfile(authUser.id);
     if (profile.role !== 'parent' || !profile.active) return null;
 
@@ -145,6 +157,11 @@ export const AuthService = {
                 await supabase.auth.signOut();
             }
             throw new Error(SESSION_INTERRUPTED_MESSAGE);
+        }
+
+        if (!data.user.email_confirmed_at) {
+            await supabase.auth.signOut();
+            throw new Error(EMAIL_NOT_CONFIRMED_MESSAGE);
         }
 
         const user = await verifyParentSession(data.user);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ChildService, type Child } from "@/services/children.service";
 import { MenuService, type Menu } from "@/services/menus.service";
 import { IncidentService, type Incident } from "@/services/incidents.service";
@@ -6,6 +7,7 @@ import {
   MealRecordService,
   type MealRecord,
 } from "@/services/meal-records.service";
+import { RegistrationService } from "@/services/registration.service";
 import { mapMealStatusToEatingType } from "@/lib/meal-records-mapping";
 import { extractISODate, toLocalISODate } from "@/lib/date";
 import { selectMenusByType } from "@/lib/menu-selection";
@@ -21,13 +23,50 @@ import {
 import { NotificationsAccordion } from "@/components/NotificationsAccordion";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Baby, Loader2 } from "lucide-react";
+import {
+  AlertCircle,
+  Baby,
+  CheckCircle2,
+  Loader2,
+  UserPlus,
+  X,
+} from "lucide-react";
+
+interface ChildrenRouteState {
+  linkedChildId?: string;
+  linkSuccess?: boolean;
+  pendingLinkError?: string;
+}
 
 export default function ChildrenPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const routeState = (location.state ?? null) as ChildrenRouteState | null;
+
   const [children, setChildren] = useState<Child[]>([]);
   const [childrenError, setChildrenError] = useState<string | null>(null);
   const [childrenAttempt, setChildrenAttempt] = useState(0);
-  const [selectedChildId, setSelectedChildId] = useState<string>("");
+  const [selectedChildId, setSelectedChildId] = useState<string>(
+    routeState?.linkedChildId ?? "",
+  );
+  const [linkBanner, setLinkBanner] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(() => {
+    if (routeState?.linkSuccess) {
+      return {
+        type: "success",
+        message: "Hijo/a vinculado correctamente a tu cuenta.",
+      };
+    }
+    if (routeState?.pendingLinkError) {
+      return {
+        type: "error",
+        message: routeState.pendingLinkError,
+      };
+    }
+    return null;
+  });
   const [currentDate, setCurrentDate] = useState(new Date());
   const [menu, setMenu] = useState<Menu | null>(null);
   const [nightMenu, setNightMenu] = useState<Menu | null>(null);
@@ -48,7 +87,13 @@ export default function ChildrenPage() {
     dateStr,
   );
 
-  // Fetch children on mount (or retry)
+  useEffect(() => {
+    if (routeState) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [routeState, navigate, location.pathname]);
+
+  // Fetch children on mount (or retry), finalizing any pending verified registration first.
   useEffect(() => {
     let cancelled = false;
 
@@ -56,6 +101,34 @@ export default function ChildrenPage() {
       try {
         setIsLoading(true);
         setChildrenError(null);
+
+        try {
+          const hasPending = await RegistrationService.hasPendingRegistration();
+          if (hasPending && !cancelled) {
+            const finalized =
+              await RegistrationService.finalizePendingRegistration();
+            if (!cancelled && finalized.status === "consumed") {
+              if (finalized.childId) {
+                setSelectedChildId(finalized.childId);
+              }
+              setLinkBanner({
+                type: "success",
+                message: "Hijo/a vinculado correctamente a tu cuenta.",
+              });
+            }
+          }
+        } catch (finalizeErr) {
+          if (!cancelled) {
+            setLinkBanner({
+              type: "error",
+              message:
+                finalizeErr instanceof Error
+                  ? finalizeErr.message
+                  : "No se pudo completar la vinculación inicial.",
+            });
+          }
+        }
+
         const data = await ChildService.getMyChildren();
         if (cancelled) return;
         setChildren(data);
@@ -300,17 +373,48 @@ export default function ChildrenPage() {
 
   if (children.length === 0) {
     return (
-      <Card>
-        <CardContent className="py-12 text-center">
-          <Baby className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 mb-2">
-            No tienes hijos asociados
-          </h3>
-          <p className="text-gray-500">
-            Contacta con el centro para asociar tus hijos a tu cuenta.
-          </p>
-        </CardContent>
-      </Card>
+      <div className="space-y-4">
+        {linkBanner && (
+          <div
+            role="status"
+            className={`flex items-start justify-between gap-2 text-sm p-3 rounded-md border ${
+              linkBanner.type === "success"
+                ? "bg-primary-50 text-primary-800 border-primary-200"
+                : "bg-red-50 text-red-700 border-red-200"
+            }`}
+          >
+            <span>{linkBanner.message}</span>
+            <button
+              type="button"
+              aria-label="Cerrar aviso"
+              onClick={() => setLinkBanner(null)}
+              className="shrink-0 p-0.5 rounded hover:bg-black/5"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        <Card>
+          <CardContent className="py-12 text-center space-y-4">
+            <Baby className="h-16 w-16 text-gray-300 mx-auto" />
+            <div>
+              <h3 className="text-lg font-medium text-gray-900 mb-2">
+                No tienes hijos asociados
+              </h3>
+              <p className="text-gray-500">
+                Introduce los códigos entregados por tu centro para vincular a
+                tu hijo/a.
+              </p>
+            </div>
+            <Link to="/vincular-hijo" className="inline-block">
+              <Button type="button" className="gap-2">
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                Vincular hijo/a con código
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
@@ -318,16 +422,52 @@ export default function ChildrenPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">
-          {selectedChild ? selectedChild.first_name : "Mis hijos"}
-        </h1>
-        {selectedChild && (
-          <p className="text-gray-500 mt-1">
-            {selectedChild.classes?.name} ·{" "}
-            {selectedChild.classes?.schools?.name}
-          </p>
-        )}
+      {linkBanner && (
+        <div
+          role="status"
+          className={`flex items-start justify-between gap-2 text-sm p-3 rounded-md border ${
+            linkBanner.type === "success"
+              ? "bg-primary-50 text-primary-800 border-primary-200"
+              : "bg-red-50 text-red-700 border-red-200"
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            {linkBanner.type === "success" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            )}
+            <span>{linkBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Cerrar aviso"
+            onClick={() => setLinkBanner(null)}
+            className="shrink-0 p-0.5 rounded hover:bg-black/5"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">
+            {selectedChild ? selectedChild.first_name : "Mis hijos"}
+          </h1>
+          {selectedChild && (
+            <p className="text-gray-500 mt-1">
+              {selectedChild.classes?.name} ·{" "}
+              {selectedChild.classes?.schools?.name}
+            </p>
+          )}
+        </div>
+        <Link to="/vincular-hijo">
+          <Button type="button" variant="outline" size="sm" className="gap-1.5">
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            Vincular otro hijo/a
+          </Button>
+        </Link>
       </div>
 
       {/* Tab navigation for multiple children */}

@@ -341,6 +341,10 @@ export interface Database {
                     enabled: boolean;
                 }[];
             };
+            has_pending_parent_registration: {
+                Args: Record<string, never>;
+                Returns: boolean;
+            };
         };
         Enums: {
             family_request_type: FamilyRequestType;

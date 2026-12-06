@@ -43,3 +43,15 @@ Las migraciones SQL están en `supabase/migrations/`:
 - `20261006170000_family_meal_records_capability_gate.sql`: RLS de lectura para `meal_records` sujeta a capacidad efectiva.
 - `20261006180000_family_incidents_response_and_seen.sql`: política y trigger para `family_seen` / `family_response` en `incidents`.
 - `20261202120000_security_hardening.sql`: autorización fail-closed en `private.family_meal_records_enabled_for_child` y restricciones de `payload` y `date` en `family_requests`.
+- `20261206150000_family_registration_support.sql`: tablas internas de rate limiting y registro pendiente de verificación (`private.auth_rate_limits`, `private.pending_parent_registrations`), RPCs restringidas a `service_role` y bloqueo RLS para cuentas `parent` sin correo verificado.
+
+## Edge Functions (Supabase)
+
+Las Edge Functions en `supabase/functions/` ejecutan con `service_role` exclusivamente en servidor el alta con doble código, el reenvío de verificación, el consumo atómico tras confirmar el correo y la vinculación de hijos adicionales (`register-parent`, `resend-parent-verification`, `finalize-parent-registration`, `link-child`).
+
+Variables de entorno recomendadas en Edge Functions:
+
+- `APP_PUBLIC_URL`: URL pública del portal de familias (p. ej. `https://familia.tu-dominio.es`) para construir la redirección `/registro/verificado` en allowlist estricta.
+- `ALLOWED_APP_ORIGINS`: orígenes CORS/redirección permitidos separados por coma.
+- `REGISTRATION_ENCRYPTION_KEY`: secreto servidor opcional para cifrar temporalmente (AES-256-GCM) el código personal pendiente de verificación de correo (si no se define, se deriva vía HKDF desde `SUPABASE_SERVICE_ROLE_KEY`).
+- `RATE_LIMIT_PEPPER`: secreto servidor opcional para generar hashes HMAC de claves de rate limiting.

@@ -1,0 +1,16 @@
+# Configuración de funciones Edge para el portal de familias.
+# La verificación JWT se realiza explícitamente dentro de cada función con
+# supabaseAdmin.auth.getUser(jwt) para compatibilidad con claves publicables
+# y validación de correo verificado y rol/estado activo en public.users.
+
+[functions.register-parent]
+verify_jwt = false
+
+[functions.resend-parent-verification]
+verify_jwt = false
+
+[functions.finalize-parent-registration]
+verify_jwt = false
+
+[functions.link-child]
+verify_jwt = false

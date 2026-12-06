@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { LogOut } from "lucide-react";
+import { Link } from "react-router-dom";
+import { LogOut, UserPlus } from "lucide-react";
 import type { User } from "../services/auth.service";
 
 interface ProfileMenuProps {
@@ -70,6 +71,15 @@ export function ProfileMenu({ user, onLogout }: ProfileMenuProps) {
             </p>
             <p className="text-xs text-gray-500 truncate">{user.email}</p>
           </div>
+          <Link
+            to="/vincular-hijo"
+            role="menuitem"
+            onClick={() => setIsOpen(false)}
+            className="w-full flex items-center gap-2 px-4 py-3 text-sm text-gray-700 hover:text-primary-700 hover:bg-primary-50 border-b border-gray-100 transition-colors"
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            Vincular otro hijo/a
+          </Link>
           <button
             type="button"
             role="menuitem"

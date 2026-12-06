@@ -22,9 +22,9 @@ Para datos especialmente sensibles, conflictos de custodia o cuentas con capacid
 
 ### 1. Emisión y entrega de códigos (colegio)
 
-1. Cada centro dispone de un **código de colegio** legible y fijo o renovable por curso escolar (p. ej. `CEIP-SOL-26`), comunicado por un canal general del centro (circular, correo informativo, app o secretaría). Este código no es un secreto individual: únicamente identifica al colegio/tenant y actúa como primer factor de contexto.
-2. Un administrador o personal autorizado del colegio genera desde el panel administrativo un **código personal de invitación** ligado a un alumno concreto y a una plaza/invitación de progenitor (p. ej. Madre/Padre/Tutor 1, Tutor 2).
-3. El servidor genera un código alfanumérico aleatorio de **8–10 caracteres** con alfabeto legible (p. ej. Base32 sin `0`, `O`, `1`, `I`, `L`), guarda únicamente su **hash** (p. ej. HMAC-SHA256 con secreto de servidor), el `school_id`, `child_id`, estado (`pending`, `consumed`, `revoked`, `expired`), fecha de expiración (7–30 días) y metadatos mínimos de emisión.
+1. Cada centro dispone de un **código de colegio** legible y fijo o renovable por curso escolar (p. ej. `CEIP-SOL-26`), comunicado por un canal general del centro (circular, correo informativo, app o secretaría). Este código no es un secreto individual: únicamente identifica al colegio/tenant y actúa como primer factor de contexto. En el esquema compartido (`llumitaula-admin#34`) se almacena en `public.school_registration_codes` (4–32 caracteres `A-Z`, `0-9` y guiones simples, con flag `active`).
+2. Un administrador o supervisor autorizado del colegio genera desde el panel administrativo un **código personal de invitación** ligado a un alumno concreto y a una plaza/invitación de progenitor (`slot_label`, p. ej. *«Tutor 1»*, *«Tutor 2»*).
+3. El servidor (`public.issue_parent_invitation`) genera un código alfanumérico aleatorio de **10 caracteres** (dentro del rango definido de 8–10) mediante CSPRNG (`extensions.gen_random_bytes` con *rejection sampling*) sobre el alfabeto legible sin caracteres ambiguos `23456789ABCDEFGHJKMNPQRSTUVWXYZ` (sin `0`, `O`, `1`, `I`, `L`), guarda únicamente su **hash SHA-256** en `public.parent_invitations.code_hash`, el `school_id`, `child_id`, `slot_label`, estado (`pending`, `consumed`, `revoked`, `expired`), fecha de expiración (`expires_at`, configurable entre 7 y 30 días) y metadatos mínimos de emisión.
 4. El colegio entrega el código personal por un **canal distinto** al utilizado para el código del colegio (p. ej. carta/papel entregado en mano o SMS individual, si el código del colegio fue por email/app). El código personal no incluye datos clínicos ni más información del menor de la estrictamente necesaria.
 
 ### 2. Registro inicial del padre/madre
@@ -34,20 +34,20 @@ Para datos especialmente sensibles, conflictos de custodia o cuentas con capacid
    - Código personal del alumno.
    - Correo electrónico de su elección y contraseña (sujeta a política segura).
 2. El cliente envía la solicitud a un endpoint de servidor confiable (Edge Function / backend, nunca lógica privilegiada ni service key en el navegador).
-3. El servidor aplica rate limiting por IP, por código de colegio y por intento de código, valida de forma uniforme ambos códigos y crea el usuario en Supabase Auth con correo y contraseña, dejando pendiente la **verificación del correo electrónico** (sin otorgar acceso aún a los datos del menor).
-4. Al verificar el correo electrónico (o completar el paso de confirmación en servidor), se consume de forma **atómica** el código personal (`pending` -> `consumed`), se crea la relación autorizada en base de datos (`parent_children` o tabla equivalente asociada al `school_id` y `child_id`) y se notifica o registra para el centro qué correo ha quedado vinculado al alumno.
+3. El servidor aplica rate limiting por IP, por código de colegio y por intento de código, valida de forma uniforme ambos códigos y crea el usuario en Supabase Auth con correo y contraseña junto con su perfil en `public.users` (`role = 'parent'`, `active = true`, requerido por `AuthService` y las políticas RLS), dejando pendiente la **verificación del correo electrónico** (sin crear aún el vínculo en `public.parents_children` ni otorgar acceso a los datos del menor).
+4. Al verificar el correo electrónico (o completar el paso de confirmación en servidor), el backend invoca `public.consume_parent_invitation(p_school_code, p_personal_code, p_parent_user_id, p_parent_email)` con `service_role`: consume de forma **atómica** el código personal (`pending` -> `consumed`), registra `consumed_by_user_id` y `consumed_by_email` para trazabilidad del centro e inserta la relación autorizada en `public.parents_children`.
 5. A partir de ese momento, el padre/madre inicia sesión con su correo y contraseña y accede únicamente a los datos autorizados de ese alumno según las políticas RLS.
 
 ### 3. Vinculación de hijos adicionales
 
-1. Un padre/madre ya autenticado y con correo verificado puede abrir la opción **"Vincular otro hijo/a"** dentro de la aplicación.
+1. Un padre/madre ya autenticado, activo en `public.users` (`role = 'parent'`, `active = true`) y con correo verificado puede abrir la opción **"Vincular otro hijo/a"** dentro de la aplicación.
 2. Introduce el **código del colegio** (puede pertenecer al mismo centro o a otro que use la plataforma) y el **nuevo código personal** emitido para el segundo hijo/a.
-3. El endpoint de servidor verifica la sesión activa del usuario, aplica el mismo rate limiting y validación uniforme, consume atómicamente el código personal y añade la nueva relación padre/alumno para el `user_id` autenticado.
+3. El endpoint de servidor verifica la sesión activa del usuario (`auth.uid()` y correo verificado), aplica el mismo rate limiting y validación uniforme, invoca `public.consume_parent_invitation` con el `user_id` y correo autenticados y añade la nueva relación en `public.parents_children`.
 
 ### 4. Revocación y soporte
 
-- El colegio puede **revocar** en cualquier momento tanto códigos personales pendientes como relaciones padre/alumno ya activas (invalidando el acceso en RLS y cerrando sesiones asociadas).
-- Emitir un nuevo código personal para sustituir uno perdido o expirado invalida el código pendiente anterior correspondiente a esa invitación.
+- El colegio puede **revocar** en cualquier momento tanto códigos personales pendientes (`public.revoke_parent_invitation`) como relaciones padre/alumno ya activas (`public.revoke_parent_child_link`, que elimina la fila de `public.parents_children` y registra `link_revoked_at` en `parent_invitations`). Si además se desactiva la cuenta en `public.users` (`active = false`), `AuthService` cierra la sesión y purga los tokens inmediatamente.
+- Emitir un nuevo código personal para la misma plaza (`slot_label`) invalida automáticamente el código pendiente anterior correspondiente a esa invitación (`revoked` o `expired`).
 
 ## Riesgos principales
 
@@ -96,8 +96,8 @@ Para datos especialmente sensibles, conflictos de custodia o cuentas con capacid
 ### Códigos de colegio y códigos personales
 
 - **Código de colegio:** formato legible (ej. `CEIP-SOL-26`), asociado a un único `school_id`, renovable o rotatorio por curso escolar y validado únicamente en servidor. No debe usarse como único secreto de autorización.
-- **Código personal:** generado con CSPRNG, longitud de **8–10 caracteres** sobre un alfabeto sin caracteres ambiguos (p. ej. `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, ~40–50 bits de entropía), sin contener PII (nombre, fecha, ID de alumno ni correo).
-- **Almacenamiento seguro:** guardar únicamente un hash criptográfico (p. ej. HMAC-SHA256 con clave de servidor) del código personal, junto con su estado (`pending/consumed/revoked/expired`), fecha de expiración (7–30 días) y referencia interna (`school_id`, `child_id`).
+- **Código personal:** generado con CSPRNG (`extensions.gen_random_bytes` con *rejection sampling*), longitud de **10 caracteres** (rango 8–10) sobre el alfabeto sin caracteres ambiguos `23456789ABCDEFGHJKMNPQRSTUVWXYZ` (~50 bits de entropía), sin contener PII (nombre, fecha, ID de alumno ni correo).
+- **Almacenamiento seguro:** guardar únicamente un hash criptográfico (**SHA-256** en `public.parent_invitations.code_hash`, o HMAC-SHA256 con secreto de servidor si se endurece en el futuro de forma coordinada entre `issue_parent_invitation` y `consume_parent_invitation`), nunca el código en claro, junto con su estado (`pending/consumed/revoked/expired`), fecha de expiración (7–30 días) y referencia interna (`school_id`, `child_id`, `slot_label`). En `parent_invitations`, la columna `code_hash` queda excluida incluso de los `GRANT SELECT` para usuarios autenticados.
 - **Consumo atómico y un solo uso:** un código personal solo puede activar **una** cuenta/relación; al completarse, pasa atómicamente a `consumed`. Si hay dos progenitores, se emiten dos códigos personales independientes.
 - **Anti-fuerza bruta y no enumeración:**
   - Rate limiting estricto por IP, por identificador de sesión/dispositivo y por código de colegio.
@@ -115,10 +115,18 @@ Para datos especialmente sensibles, conflictos de custodia o cuentas con capacid
 
 ### Supabase Auth y RLS
 
-- El canje de los dos códigos y la creación de la relación padre/alumno deben ejecutarse en un **entorno de servidor confiable** (Edge Function / backend con secret key), nunca directamente desde el cliente contra tablas ni exponiendo la secret key en el navegador.
+- El canje de los dos códigos y la creación de la relación padre/alumno deben ejecutarse en un **entorno de servidor confiable** (Edge Function / backend con secret key llamando a `public.consume_parent_invitation`), nunca directamente desde el cliente contra tablas ni exponiendo la secret key en el navegador. La RPC `consume_parent_invitation` está restringida exclusivamente a `service_role` y devuelve `{ "ok": false }` de forma uniforme ante código inválido/caducado/inactivo, pero **no implementa rate limiting en SQL**, por lo que la Edge Function debe aplicar el control anti-fuerza bruta antes de invocarla.
 - Configurar solo URLs de redirección permitidas en Supabase Auth; no confiar en un `redirectTo` arbitrario enviado por el cliente.
-- No usar `user_metadata` para decidir autorización: Supabase documenta que el usuario puede editarlo. Mantener `role`, `active` y la relación padre/alumno (`parent_children`) en tablas de aplicación protegidas por RLS.
-- Activar RLS en todas las tablas expuestas (incluidas tablas de códigos de invitación y relaciones, que no deben ser legibles directamente por `anon` ni `authenticated` salvo en lo estrictamente necesario).
+- No usar `user_metadata` para decidir autorización: Supabase documenta que el usuario puede editarlo. Mantener `role` y `active` en `public.users` (como ya valida `AuthService`) y la relación padre/alumno en `public.parents_children`, protegidas por RLS.
+- Activar RLS en todas las tablas expuestas (incluidas `public.school_registration_codes`, `public.parent_invitations` y `public.parents_children`, que no deben ser legibles ni mutables directamente por `anon` ni por familias autenticadas salvo lo estrictamente necesario).
+
+### Contrato compartido ya disponible en Supabase (`llumitaula-admin#34`)
+
+El panel de administración ya desplegó la parte de base de datos que consumirá `llumitaula-family`:
+
+- **`public.school_registration_codes`:** código legible único por colegio (`school_id`, `code`, `active`, `rotated_at`).
+- **`public.parent_invitations`:** invitaciones con `slot_label`, `code_hash` (SHA-256 hex), `status` (`pending`, `consumed`, `revoked`, `expired`), `expires_at` (7–30 días), `consumed_at`, `consumed_by_user_id`, `consumed_by_email`, `revoked_at` y `link_revoked_at`.
+- **`public.consume_parent_invitation(p_school_code, p_personal_code, p_parent_user_id, p_parent_email)`:** RPC `SECURITY DEFINER` ejecutable solo por `service_role` que valida que el colegio esté activo y el código personal esté `pending` y vigente, marca la invitación como `consumed` atómicamente, guarda el correo en `consumed_by_email` e inserta `(parent_id, child_id)` en `public.parents_children`. Requiere que `p_parent_user_id` exista previamente en `auth.users` (y que la app cree/mantenga la fila correspondiente en `public.users` con `role = 'parent'`).
 - Expresar las policies con `to authenticated`/`to anon` explícitos, comprobar `auth.uid()` y filtrar por la relación autorizada y el colegio. Definir políticas separadas para `select`, `insert`, `update` y `delete`, incluyendo `with check`.
 - Probar RLS con casos allow/deny: padre del alumno, padre de otro alumno del mismo colegio, padre de otro colegio, usuario con cuenta sin verificar o revocada, usuario no autenticado, intentos de brute-force en vinculación adicional y funciones `security definer`.
 

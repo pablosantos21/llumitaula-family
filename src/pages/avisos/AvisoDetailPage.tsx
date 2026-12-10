@@ -7,6 +7,7 @@ import DietRequestForm from './DietRequestForm';
 import FueraDeHoraRequestForm from './FueraDeHoraRequestForm';
 import AusenciaRequestForm from './AusenciaRequestForm';
 import type { FamilyRequestType } from '@/services/family-requests.service';
+import { isAvisoVisible } from '@/lib/avisos-visibility';
 
 interface AvisoForm {
     requestType: FamilyRequestType;
@@ -58,7 +59,7 @@ export default function AvisoDetailPage() {
     const { type } = useParams<{ type: string }>();
     const navigate = useNavigate();
 
-    const aviso = type ? avisoInfo[type] : null;
+    const aviso = type && isAvisoVisible(type) ? avisoInfo[type] : null;
 
     if (!aviso) {
         return (

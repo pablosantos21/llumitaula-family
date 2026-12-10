@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
+import { isAvisoVisible } from '@/lib/avisos-visibility';
 import {
     Utensils,
     CalendarX,
@@ -41,10 +42,12 @@ export default function AvisosPage() {
         },
     ];
 
+    const visibleAvisos = avisos.filter((aviso) => isAvisoVisible(aviso.id));
+
     return (
         <div className=" bg-gray-50 p-4 md:p-8">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {avisos.map((aviso) => {
+                {visibleAvisos.map((aviso) => {
                     const Icon = aviso.icon;
                     return (
                         <button
